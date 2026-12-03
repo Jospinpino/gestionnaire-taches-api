@@ -1,43 +1,93 @@
-# TaskFlow API
+# API de gestion des tâches
 
-API REST en Flask pour la gestion de tâches, pensée comme le pendant backend de l'application web TaskFlow. Stocke les tâches dans une base SQLite locale et expose des routes CRUD en JSON.
+API REST développée avec **Flask** pour gérer des tâches. Les données sont stockées dans une base **SQLite** locale et accessibles au format JSON, avec validation des entrées et tests unitaires.
+
+## Fonctionnalités
+
+- Création, consultation, modification et suppression de tâches
+- Filtrage des tâches par statut
+- Statistiques : nombre de tâches par statut
+- Validation des données (titre obligatoire, priorité et statut contrôlés)
+- Réponses d'erreur en JSON (codes 400 et 404)
+- Tests unitaires avec `unittest`
+
+## Technologies
+
+- Python 3
+- Flask 3
+- SQLite
+- unittest
+
+## Structure du projet
+
+```
+gestionnaire-taches-api/
+├── app.py            # Application Flask et points d'accès de l'API
+├── test_app.py       # Tests unitaires
+├── requirements.txt  # Dépendances
+└── README.md
+```
 
 ## Installation
 
 ```bash
+git clone https://github.com/Jospinpino/gestionnaire-taches-api.git
+cd gestionnaire-taches-api
 pip install -r requirements.txt
 ```
 
-## Lancer le serveur
+## Démarrer le serveur
 
 ```bash
 python app.py
 ```
 
-Le serveur démarre sur `http://localhost:5000`.
+L'API est disponible à l'adresse `http://localhost:5000`. La base de données est créée automatiquement au premier lancement.
 
-## Lancer les tests
+## Exécuter les tests
 
 ```bash
 python -m unittest test_app.py -v
 ```
 
-## Routes disponibles
+## Points d'accès disponibles
 
-| Méthode | Route | Description |
+| Méthode | Adresse | Description |
 |---|---|---|
-| GET | `/api/health` | Vérifie que l'API répond |
-| GET | `/api/tasks` | Liste les tâches (filtre optionnel `?status=todo\|doing\|done`) |
-| GET | `/api/tasks/<id>` | Récupère une tâche |
-| GET | `/api/tasks/stats` | Compte les tâches par statut |
-| POST | `/api/tasks` | Crée une tâche (`title` requis, `priority` et `status` optionnels) |
-| PATCH | `/api/tasks/<id>` | Met à jour une tâche |
-| DELETE | `/api/tasks/<id>` | Supprime une tâche |
+| GET | `/api/sante` | Vérifie que l'API fonctionne |
+| GET | `/api/taches` | Liste les tâches (filtre facultatif `?statut=a_faire\|en_cours\|terminee`) |
+| GET | `/api/taches/<id>` | Récupère une tâche |
+| GET | `/api/taches/statistiques` | Fournit le nombre de tâches par statut |
+| POST | `/api/taches` | Crée une tâche (`titre` obligatoire, `priorite` et `statut` facultatifs) |
+| PATCH | `/api/taches/<id>` | Modifie une tâche |
+| DELETE | `/api/taches/<id>` | Supprime une tâche |
 
-## Exemple
+Les champs d'une tâche sont `id`, `titre`, `priorite`, `statut` et `cree_le`. Les réponses d'erreur utilisent le champ `erreur`.
+
+**Valeurs acceptées**
+
+- Statuts : `a_faire`, `en_cours`, `terminee`
+- Priorités : `basse`, `moyenne`, `haute`
+
+**Codes de réponse** : `200` succès, `201` création, `204` suppression, `400` données invalides, `404` tâche introuvable.
+
+## Exemple de création
 
 ```bash
-curl -X POST http://localhost:5000/api/tasks \
+curl -X POST http://localhost:5000/api/taches \
   -H "Content-Type: application/json" \
-  -d '{"title": "Préparer la démo", "priority": "high"}'
+  -d '{"titre": "Préparer la démonstration", "priorite": "haute", "statut": "a_faire"}'
 ```
+
+Sous PowerShell :
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:5000/api/taches `
+  -ContentType "application/json" `
+  -Body '{"titre": "Préparer la démonstration", "priorite": "haute", "statut": "a_faire"}'
+```
+
+## Auteur
+
+**Jospin FALETI**, étudiant en Génie Logiciel à l'IFRI (Université d'Abomey-Calavi, Bénin)
+[LinkedIn](https://linkedin.com/in/jospin-faleti-9a6a0124a) · [Portfolio](https://jospinpino.github.io/jospin-portfolio)

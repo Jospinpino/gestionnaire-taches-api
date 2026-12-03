@@ -1,164 +1,205 @@
-"""TaskFlow API, a small Flask REST API for managing tasks.
-
-Backend counterpart to the TaskFlow web app in the portfolio. Stores tasks in
-a local SQLite database and exposes a JSON CRUD API.
-"""
-
 import sqlite3
 from pathlib import Path
 
 from flask import Flask, g, jsonify, request
 
-DB_PATH = Path(__file__).parent / "taskflow.db"
-VALID_STATUSES = {"todo", "doing", "done"}
-VALID_PRIORITIES = {"low", "medium", "high"}
+CHEMIN_BASE = Path(__file__).parent / "taskflow.db"
+STATUTS_VALIDES = {"a_faire", "en_cours", "terminee"}
+PRIORITES_VALIDES = {"basse", "moyenne", "haute"}
 
 
-def get_db():
+def obtenir_base():
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH)
+        g.db = sqlite3.connect(CHEMIN_BASE)
         g.db.row_factory = sqlite3.Row
     return g.db
 
 
-def init_db():
-    conn = sqlite3.connect(DB_PATH)
+def initialiser_base():
+    connexion = sqlite3.connect(CHEMIN_BASE)
     try:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tasks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                priority TEXT NOT NULL DEFAULT 'medium',
-                status TEXT NOT NULL DEFAULT 'todo',
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        connexion.execute("BEGIN")
+        tables = {
+            ligne[0]
+            for ligne in connexion.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
             )
-            """
-        )
-        conn.commit()
+        }
+
+        if "taches" not in tables:
+            connexion.execute(
+                """
+                CREATE TABLE taches (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    titre TEXT NOT NULL,
+                    priorite TEXT NOT NULL DEFAULT 'moyenne',
+                    statut TEXT NOT NULL DEFAULT 'a_faire',
+                    cree_le TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+                """
+            )
+            if "tasks" in tables:
+                connexion.execute(
+                    """
+                    INSERT INTO taches (id, titre, priorite, statut, cree_le)
+                    SELECT
+                        id,
+                        title,
+                        CASE priority
+                            WHEN 'low' THEN 'basse'
+                            WHEN 'medium' THEN 'moyenne'
+                            WHEN 'high' THEN 'haute'
+                            ELSE priority
+                        END,
+                        CASE status
+                            WHEN 'todo' THEN 'a_faire'
+                            WHEN 'doing' THEN 'en_cours'
+                            WHEN 'done' THEN 'terminee'
+                            ELSE status
+                        END,
+                        created_at
+                    FROM tasks
+                    """
+                )
+                connexion.execute("DROP TABLE tasks")
+
+        connexion.commit()
+    except Exception:
+        connexion.rollback()
+        raise
     finally:
-        conn.close()
+        connexion.close()
 
 
 def create_app(db_path=None):
     app = Flask(__name__)
 
-    global DB_PATH
+    global CHEMIN_BASE
     if db_path:
-        DB_PATH = Path(db_path)
+        CHEMIN_BASE = Path(db_path)
 
-    init_db()
+    initialiser_base()
 
     @app.teardown_appcontext
-    def close_db(exception=None):
-        db = g.pop("db", None)
-        if db is not None:
-            db.close()
+    def fermer_base(exception=None):
+        base = g.pop("db", None)
+        if base is not None:
+            base.close()
 
-    def task_to_dict(row):
+    def convertir_tache_en_dict(ligne):
         return {
-            "id": row["id"],
-            "title": row["title"],
-            "priority": row["priority"],
-            "status": row["status"],
-            "created_at": row["created_at"],
+            "id": ligne["id"],
+            "titre": ligne["titre"],
+            "priorite": ligne["priorite"],
+            "statut": ligne["statut"],
+            "cree_le": ligne["cree_le"],
         }
 
-    @app.get("/api/tasks")
-    def list_tasks():
-        status = request.args.get("status")
-        db = get_db()
-        if status:
-            if status not in VALID_STATUSES:
-                return jsonify({"error": f"invalid status filter: {status}"}), 400
-            rows = db.execute(
-                "SELECT * FROM tasks WHERE status = ? ORDER BY id DESC", (status,)
+    @app.get("/api/taches")
+    def lister_taches():
+        statut = request.args.get("statut")
+        base = obtenir_base()
+        if statut:
+            if statut not in STATUTS_VALIDES:
+                return jsonify({"erreur": f"Filtre de statut invalide : {statut}"}), 400
+            lignes = base.execute(
+                "SELECT * FROM taches WHERE statut = ? ORDER BY id DESC", (statut,)
             ).fetchall()
         else:
-            rows = db.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall()
-        return jsonify([task_to_dict(r) for r in rows])
+            lignes = base.execute("SELECT * FROM taches ORDER BY id DESC").fetchall()
+        return jsonify([convertir_tache_en_dict(ligne) for ligne in lignes])
 
-    @app.get("/api/tasks/stats")
-    def task_stats():
-        db = get_db()
-        rows = db.execute(
-            "SELECT status, COUNT(*) as count FROM tasks GROUP BY status"
+    @app.get("/api/taches/statistiques")
+    def statistiques_taches():
+        base = obtenir_base()
+        lignes = base.execute(
+            "SELECT statut, COUNT(*) as nombre FROM taches GROUP BY statut"
         ).fetchall()
-        stats = {status: 0 for status in VALID_STATUSES}
-        for row in rows:
-            stats[row["status"]] = row["count"]
-        stats["total"] = sum(stats.values())
-        return jsonify(stats)
+        statistiques = {statut: 0 for statut in STATUTS_VALIDES}
+        for ligne in lignes:
+            statistiques[ligne["statut"]] = ligne["nombre"]
+        statistiques["total"] = sum(statistiques.values())
+        return jsonify(statistiques)
 
-    @app.get("/api/tasks/<int:task_id>")
-    def get_task(task_id):
-        db = get_db()
-        row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        if row is None:
-            return jsonify({"error": "task not found"}), 404
-        return jsonify(task_to_dict(row))
+    @app.get("/api/taches/<int:identifiant_tache>")
+    def obtenir_tache(identifiant_tache):
+        base = obtenir_base()
+        ligne = base.execute(
+            "SELECT * FROM taches WHERE id = ?", (identifiant_tache,)
+        ).fetchone()
+        if ligne is None:
+            return jsonify({"erreur": "Tâche introuvable"}), 404
+        return jsonify(convertir_tache_en_dict(ligne))
 
-    @app.post("/api/tasks")
-    def create_task():
-        data = request.get_json(silent=True) or {}
-        title = (data.get("title") or "").strip()
-        priority = data.get("priority", "medium")
-        status = data.get("status", "todo")
+    @app.post("/api/taches")
+    def creer_tache():
+        donnees = request.get_json(silent=True) or {}
+        titre = (donnees.get("titre") or "").strip()
+        priorite = donnees.get("priorite", "moyenne")
+        statut = donnees.get("statut", "a_faire")
 
-        if not title:
-            return jsonify({"error": "title is required"}), 400
-        if priority not in VALID_PRIORITIES:
-            return jsonify({"error": f"invalid priority: {priority}"}), 400
-        if status not in VALID_STATUSES:
-            return jsonify({"error": f"invalid status: {status}"}), 400
+        if not titre:
+            return jsonify({"erreur": "Le titre est obligatoire"}), 400
+        if priorite not in PRIORITES_VALIDES:
+            return jsonify({"erreur": f"Priorité invalide : {priorite}"}), 400
+        if statut not in STATUTS_VALIDES:
+            return jsonify({"erreur": f"Statut invalide : {statut}"}), 400
 
-        db = get_db()
-        cur = db.execute(
-            "INSERT INTO tasks (title, priority, status) VALUES (?, ?, ?)",
-            (title, priority, status),
+        base = obtenir_base()
+        curseur = base.execute(
+            "INSERT INTO taches (titre, priorite, statut) VALUES (?, ?, ?)",
+            (titre, priorite, statut),
         )
-        db.commit()
-        row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
-        return jsonify(task_to_dict(row)), 201
+        base.commit()
+        ligne = base.execute(
+            "SELECT * FROM taches WHERE id = ?", (curseur.lastrowid,)
+        ).fetchone()
+        return jsonify(convertir_tache_en_dict(ligne)), 201
 
-    @app.patch("/api/tasks/<int:task_id>")
-    def update_task(task_id):
-        db = get_db()
-        row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        if row is None:
-            return jsonify({"error": "task not found"}), 404
+    @app.patch("/api/taches/<int:identifiant_tache>")
+    def modifier_tache(identifiant_tache):
+        base = obtenir_base()
+        ligne = base.execute(
+            "SELECT * FROM taches WHERE id = ?", (identifiant_tache,)
+        ).fetchone()
+        if ligne is None:
+            return jsonify({"erreur": "Tâche introuvable"}), 404
 
-        data = request.get_json(silent=True) or {}
-        title = data.get("title", row["title"])
-        priority = data.get("priority", row["priority"])
-        status = data.get("status", row["status"])
+        donnees = request.get_json(silent=True) or {}
+        titre = donnees.get("titre", ligne["titre"])
+        priorite = donnees.get("priorite", ligne["priorite"])
+        statut = donnees.get("statut", ligne["statut"])
 
-        if priority not in VALID_PRIORITIES:
-            return jsonify({"error": f"invalid priority: {priority}"}), 400
-        if status not in VALID_STATUSES:
-            return jsonify({"error": f"invalid status: {status}"}), 400
+        if priorite not in PRIORITES_VALIDES:
+            return jsonify({"erreur": f"Priorité invalide : {priorite}"}), 400
+        if statut not in STATUTS_VALIDES:
+            return jsonify({"erreur": f"Statut invalide : {statut}"}), 400
 
-        db.execute(
-            "UPDATE tasks SET title = ?, priority = ?, status = ? WHERE id = ?",
-            (title, priority, status, task_id),
+        base.execute(
+            "UPDATE taches SET titre = ?, priorite = ?, statut = ? WHERE id = ?",
+            (titre, priorite, statut, identifiant_tache),
         )
-        db.commit()
-        row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        return jsonify(task_to_dict(row))
+        base.commit()
+        ligne = base.execute(
+            "SELECT * FROM taches WHERE id = ?", (identifiant_tache,)
+        ).fetchone()
+        return jsonify(convertir_tache_en_dict(ligne))
 
-    @app.delete("/api/tasks/<int:task_id>")
-    def delete_task(task_id):
-        db = get_db()
-        row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        if row is None:
-            return jsonify({"error": "task not found"}), 404
-        db.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-        db.commit()
+    @app.delete("/api/taches/<int:identifiant_tache>")
+    def supprimer_tache(identifiant_tache):
+        base = obtenir_base()
+        ligne = base.execute(
+            "SELECT * FROM taches WHERE id = ?", (identifiant_tache,)
+        ).fetchone()
+        if ligne is None:
+            return jsonify({"erreur": "Tâche introuvable"}), 404
+        base.execute("DELETE FROM taches WHERE id = ?", (identifiant_tache,))
+        base.commit()
         return "", 204
 
-    @app.get("/api/health")
-    def health():
-        return jsonify({"status": "ok"})
+    @app.get("/api/sante")
+    def etat_de_sante():
+        return jsonify({"etat": "operationnel"})
 
     return app
 

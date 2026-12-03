@@ -1,5 +1,6 @@
 
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,88 +8,184 @@ from pathlib import Path
 from app import create_app
 
 
-class TaskFlowApiTests(unittest.TestCase):
+class TestsFluxTachesAPI(unittest.TestCase):
     def setUp(self):
-        self.tmp_dir = tempfile.TemporaryDirectory()
-        db_path = Path(self.tmp_dir.name) / "test.db"
-        app = create_app(db_path=db_path)
-        app.config.update(TESTING=True)
-        self.client = app.test_client()
+        self.dossier_temporaire = tempfile.TemporaryDirectory()
+        self.chemin_base = Path(self.dossier_temporaire.name) / "test.db"
+        application = create_app(db_path=self.chemin_base)
+        application.config.update(TESTING=True)
+        self.client = application.test_client()
 
     def tearDown(self):
-        self.tmp_dir.cleanup()
+        self.dossier_temporaire.cleanup()
 
-    def test_health(self):
-        res = self.client.get("/api/health")
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.get_json(), {"status": "ok"})
+    def test_verifier_etat_de_sante(self):
+        reponse = self.client.get("/api/sante")
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(reponse.get_json(), {"etat": "operationnel"})
 
-    def test_empty_task_list(self):
-        res = self.client.get("/api/tasks")
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.get_json(), [])
+    def test_liste_des_taches_vide(self):
+        reponse = self.client.get("/api/taches")
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(reponse.get_json(), [])
 
-    def test_create_task_requires_title(self):
-        res = self.client.post("/api/tasks", json={"priority": "high"})
-        self.assertEqual(res.status_code, 400)
+    def test_creation_d_une_tache_exige_un_titre(self):
+        reponse = self.client.post("/api/taches", json={"priorite": "haute"})
+        self.assertEqual(reponse.status_code, 400)
+        self.assertEqual(reponse.get_json()["erreur"], "Le titre est obligatoire")
 
-    def test_create_task_rejects_bad_priority(self):
-        res = self.client.post("/api/tasks", json={"title": "Test", "priority": "urgent"})
-        self.assertEqual(res.status_code, 400)
+    def test_creation_d_une_tache_refuse_une_priorite_invalide(self):
+        reponse = self.client.post(
+            "/api/taches", json={"titre": "Essai", "priorite": "urgente"}
+        )
+        self.assertEqual(reponse.status_code, 400)
+        self.assertEqual(reponse.get_json()["erreur"], "Priorité invalide : urgente")
 
-    def test_create_and_fetch_task(self):
-        res = self.client.post("/api/tasks", json={"title": "Write tests", "priority": "high"})
-        self.assertEqual(res.status_code, 201)
-        created = res.get_json()
-        self.assertEqual(created["title"], "Write tests")
-        self.assertEqual(created["status"], "todo")
+    def test_creer_et_recuperer_une_tache(self):
+        reponse = self.client.post(
+            "/api/taches",
+            json={
+                "titre": "Rédiger les tests",
+                "priorite": "haute",
+                "statut": "a_faire",
+            },
+        )
+        self.assertEqual(reponse.status_code, 201)
+        tache_creee = reponse.get_json()
+        self.assertEqual(tache_creee["titre"], "Rédiger les tests")
+        self.assertEqual(tache_creee["priorite"], "haute")
+        self.assertEqual(tache_creee["statut"], "a_faire")
+        self.assertIn("cree_le", tache_creee)
 
-        res = self.client.get(f"/api/tasks/{created['id']}")
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.get_json()["title"], "Write tests")
+        reponse = self.client.get(f"/api/taches/{tache_creee['id']}")
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(reponse.get_json()["titre"], "Rédiger les tests")
 
-    def test_get_missing_task_returns_404(self):
-        res = self.client.get("/api/tasks/9999")
-        self.assertEqual(res.status_code, 404)
+    def test_recuperer_une_tache_absente_renvoie_404(self):
+        reponse = self.client.get("/api/taches/9999")
+        self.assertEqual(reponse.status_code, 404)
+        self.assertEqual(reponse.get_json()["erreur"], "Tâche introuvable")
 
-    def test_update_task_status(self):
-        created = self.client.post("/api/tasks", json={"title": "Ship feature"}).get_json()
-        res = self.client.patch(f"/api/tasks/{created['id']}", json={"status": "doing"})
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.get_json()["status"], "doing")
+    def test_modifier_le_statut_d_une_tache(self):
+        tache_creee = self.client.post(
+            "/api/taches", json={"titre": "Livrer la fonctionnalité"}
+        ).get_json()
+        reponse = self.client.patch(
+            f"/api/taches/{tache_creee['id']}", json={"statut": "en_cours"}
+        )
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(reponse.get_json()["statut"], "en_cours")
 
-    def test_update_task_rejects_bad_status(self):
-        created = self.client.post("/api/tasks", json={"title": "Ship feature"}).get_json()
-        res = self.client.patch(f"/api/tasks/{created['id']}", json={"status": "blocked"})
-        self.assertEqual(res.status_code, 400)
+    def test_modifier_une_tache_refuse_un_statut_invalide(self):
+        tache_creee = self.client.post(
+            "/api/taches", json={"titre": "Livrer la fonctionnalité"}
+        ).get_json()
+        reponse = self.client.patch(
+            f"/api/taches/{tache_creee['id']}", json={"statut": "bloquee"}
+        )
+        self.assertEqual(reponse.status_code, 400)
+        self.assertEqual(reponse.get_json()["erreur"], "Statut invalide : bloquee")
 
-    def test_delete_task(self):
-        created = self.client.post("/api/tasks", json={"title": "Temp task"}).get_json()
-        res = self.client.delete(f"/api/tasks/{created['id']}")
-        self.assertEqual(res.status_code, 204)
-        res = self.client.get(f"/api/tasks/{created['id']}")
-        self.assertEqual(res.status_code, 404)
+    def test_supprimer_une_tache(self):
+        tache_creee = self.client.post(
+            "/api/taches", json={"titre": "Tâche temporaire"}
+        ).get_json()
+        reponse = self.client.delete(f"/api/taches/{tache_creee['id']}")
+        self.assertEqual(reponse.status_code, 204)
+        reponse = self.client.get(f"/api/taches/{tache_creee['id']}")
+        self.assertEqual(reponse.status_code, 404)
 
-    def test_stats_endpoint(self):
-        self.client.post("/api/tasks", json={"title": "A"})
-        self.client.post("/api/tasks", json={"title": "B", "status": "done"})
-        res = self.client.get("/api/tasks/stats")
-        stats = res.get_json()
-        self.assertEqual(stats["total"], 2)
-        self.assertEqual(stats["done"], 1)
-        self.assertEqual(stats["todo"], 1)
+    def test_route_des_statistiques(self):
+        self.client.post("/api/taches", json={"titre": "Tâche A"})
+        self.client.post(
+            "/api/taches", json={"titre": "Tâche B", "statut": "terminee"}
+        )
+        reponse = self.client.get("/api/taches/statistiques")
+        statistiques = reponse.get_json()
+        self.assertEqual(statistiques["total"], 2)
+        self.assertEqual(statistiques["terminee"], 1)
+        self.assertEqual(statistiques["a_faire"], 1)
+        self.assertEqual(statistiques["en_cours"], 0)
 
-    def test_filter_by_status(self):
-        self.client.post("/api/tasks", json={"title": "A", "status": "doing"})
-        self.client.post("/api/tasks", json={"title": "B", "status": "done"})
-        res = self.client.get("/api/tasks?status=doing")
-        results = res.get_json()
-        self.assertEqual(len(results), 1)
-        self.assertEqual(results[0]["title"], "A")
+    def test_filtrer_les_taches_par_statut(self):
+        self.client.post(
+            "/api/taches", json={"titre": "Tâche A", "statut": "en_cours"}
+        )
+        self.client.post(
+            "/api/taches", json={"titre": "Tâche B", "statut": "terminee"}
+        )
+        reponse = self.client.get("/api/taches?statut=en_cours")
+        resultats = reponse.get_json()
+        self.assertEqual(len(resultats), 1)
+        self.assertEqual(resultats[0]["titre"], "Tâche A")
 
-    def test_filter_rejects_bad_status(self):
-        res = self.client.get("/api/tasks?status=nope")
-        self.assertEqual(res.status_code, 400)
+    def test_filtre_refuse_un_statut_invalide(self):
+        reponse = self.client.get("/api/taches?statut=inconnu")
+        self.assertEqual(reponse.status_code, 400)
+        self.assertEqual(
+            reponse.get_json()["erreur"], "Filtre de statut invalide : inconnu"
+        )
+
+    def test_ancienne_base_est_migree_en_conservant_ses_donnees(self):
+        chemin_ancienne_base = Path(self.dossier_temporaire.name) / "ancienne.db"
+        connexion = sqlite3.connect(chemin_ancienne_base)
+        try:
+            connexion.execute(
+                """
+                CREATE TABLE tasks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    priority TEXT NOT NULL DEFAULT 'medium',
+                    status TEXT NOT NULL DEFAULT 'todo',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+                """
+            )
+            curseur = connexion.execute(
+                "INSERT INTO tasks (title, priority, status) VALUES (?, ?, ?)",
+                ("Tâche existante", "high", "done"),
+            )
+            connexion.commit()
+            identifiant_tache = curseur.lastrowid
+        finally:
+            connexion.close()
+
+        application = create_app(db_path=chemin_ancienne_base)
+        client = application.test_client()
+        reponse = client.get(f"/api/taches/{identifiant_tache}")
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(reponse.get_json()["priorite"], "haute")
+        self.assertEqual(reponse.get_json()["statut"], "terminee")
+
+        connexion = sqlite3.connect(chemin_ancienne_base)
+        try:
+            tables = {
+                ligne[0]
+                for ligne in connexion.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            self.assertIn("taches", tables)
+            self.assertNotIn("tasks", tables)
+            colonnes = connexion.execute("PRAGMA table_info(taches)").fetchall()
+            self.assertEqual(
+                [colonne[1] for colonne in colonnes],
+                ["id", "titre", "priorite", "statut", "cree_le"],
+            )
+            valeurs_par_defaut = {
+                colonne[1]: colonne[4] for colonne in colonnes
+            }
+            self.assertEqual(valeurs_par_defaut["priorite"], "'moyenne'")
+            self.assertEqual(valeurs_par_defaut["statut"], "'a_faire'")
+            tache_stockee = connexion.execute(
+                "SELECT titre, priorite, statut FROM taches WHERE id = ?",
+                (identifiant_tache,),
+            ).fetchone()
+            self.assertEqual(
+                tache_stockee, ("Tâche existante", "haute", "terminee")
+            )
+        finally:
+            connexion.close()
 
 
 if __name__ == "__main__":
